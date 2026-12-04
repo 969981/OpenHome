@@ -1,0 +1,91 @@
+name: Sync upstream OpenHome
+
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/upstream-sync.yml']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: upstream-openhome
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == '969981/OpenHome' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: false
+          token: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
+      - name: Synchronize upstream without force pushing
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git remote add upstream https://github.com/andrewbenington/OpenHome.git
+          git fetch --no-tags upstream refs/heads/main:refs/remotes/upstream/main
+          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
+          git checkout -B sync-main refs/remotes/origin/main
+          local_sha=$(git rev-parse HEAD)
+          upstream_sha=$(git rev-parse refs/remotes/upstream/main)
+          if git merge-base --is-ancestor "$upstream_sha" "$local_sha"; then
+            echo "Already up to date: $upstream_sha" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # A source-only snapshot is used only when workflow permission prevents
+          # importing upstream history. Do not overwrite independent local edits.
+          base=$(git merge-base "$local_sha" "$upstream_sha")
+          snapshot=$(git log -1 --format=%B --grep='^Upstream-snapshot: [0-9a-f]' "$local_sha" | sed -n 's/^Upstream-snapshot: //p' | tail -n 1)
+          snapshot_active=false
+          if [[ "$snapshot" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$snapshot^{commit}" 2>/dev/null && git merge-base --is-ancestor "$snapshot" "$upstream_sha" && ! git merge-base --is-ancestor "$snapshot" "$base"; then
+            base=$snapshot
+            snapshot_active=true
+            if [[ "$snapshot" == "$upstream_sha" ]]; then
+              echo "Source snapshot already current: $upstream_sha (upstream workflow history not imported)" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+
+          if git merge --no-edit "$upstream_sha"; then
+            if git push origin HEAD:refs/heads/main >push.log 2>&1; then
+              cat push.log
+              echo "Merged upstream commit $upstream_sha with full history." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            cat push.log
+            if ! grep -Ei 'workflow.*permission|refusing to allow.*workflow|workflow.*scope' push.log; then
+              exit 1
+            fi
+            git reset --hard "$local_sha"
+          else
+            git merge --abort
+            if [[ "$snapshot_active" != true ]]; then
+              echo "::error::Upstream merge conflict; local changes were preserved."
+              exit 1
+            fi
+          fi
+
+          # GitHub's default token can reject commits that change workflow files.
+          # Mirror source only, preserving every local workflow and checking that
+          # no independently modified source file would be overwritten.
+          if ! git diff --quiet "$base" "$local_sha" -- . ':(exclude).github/workflows/**'; then
+            echo "::error::Local source differs from last upstream baseline; refusing snapshot overwrite."
+            exit 1
+          fi
+          git restore --source="$upstream_sha" --staged --worktree -- . ':(exclude).github/workflows/**'
+          git commit --allow-empty -m "Sync upstream source ${upstream_sha:0:12}" -m "Upstream-snapshot: $upstream_sha"
+          git push origin HEAD:refs/heads/main
+          echo "::warning::Source snapshot synchronized; upstream workflow files and commit history were not imported. Configure UPSTREAM_SYNC_TOKEN with Contents and Workflows write permissions for full-history sync."
+          echo "Source snapshot synchronized to $upstream_sha; existing workflow files preserved. Full-history synchronization requires workflow write permission and may need reconciliation after a snapshot." >> "$GITHUB_STEP_SUMMARY"
