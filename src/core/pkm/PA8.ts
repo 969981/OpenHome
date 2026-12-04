@@ -24,7 +24,7 @@ import * as stringLogic from '../util/stringConversion'
 import * as types from '../util/types'
 import { getHeightCalculated, getWeightCalculated, MoveFilter } from '../util/util'
 import { PkmConverter } from './conversion/converter'
-import { PkmConstructorOptions } from './PKM'
+import { PkmConstructorOptions } from './types'
 import { modernStatCalc } from './util'
 import * as encryption from './util/encryption'
 import { filterRibbons } from './util/ribbonLogic'
@@ -33,7 +33,7 @@ export default class PA8 {
   static getFormat() {
     return 'PA8' as const
   }
-  format: 'PA8' = 'PA8'
+  format = 'PA8' as const
   static getBoxSize() {
     return 360
   }
@@ -265,7 +265,7 @@ export default class PA8 {
       this.heightScalar = other.heightScalar
       this.weightScalar = other.weightScalar
       this.scale = other.scale ?? this.heightScalar
-      this.nickname = converter.nickname(other)
+      this.nickname = converter.nickname(other, 12)
 
       const moveFilter = MoveFilter.fromMoveIndices(LA_VALID_MOVES, this.format)
       this.moves = moveFilter.moves(other)

@@ -4,7 +4,6 @@ import { fileTypeFromStringNonOhpkm } from '@openhome-core/pkm/FileImport'
 import { PKMInterface } from '@openhome-core/pkm/interfaces'
 import { OHPKM, originalDataTagToMonFormat } from '@openhome-core/pkm/OHPKM'
 import { isRomHackFormat } from '@openhome-core/pkm/PKM'
-import { FileSchemas } from '@openhome-core/pkm/schema'
 import { $R, isResult, Option, R, Result } from '@openhome-core/util/functional'
 import Badge from '@openhome-ui/components/badge/Badge'
 import DebugOnly from '@openhome-ui/components/DebugOnly'
@@ -14,6 +13,7 @@ import FileTypeSelect from '@openhome-ui/components/FileTypeSelect'
 import HexDisplay from '@openhome-ui/components/HexDisplay'
 import { ArrowLeftIcon, ArrowRightIcon } from '@openhome-ui/components/Icons'
 import MessageRibbon from '@openhome-ui/components/MessageRibbon'
+import OhoButton from '@openhome-ui/components/OhoButton'
 import SideTabs from '@openhome-ui/components/side-tabs/SideTabs'
 import MiniBoxIndicator, { MiniBoxIndicatorProps } from '@openhome-ui/saves/boxes/MiniBoxIndicator'
 import { ConvertStrategy, OriginalDataJs, PkmFormat } from '@pkm-rs/pkg'
@@ -26,14 +26,13 @@ import { useConvertStrategies } from '../state/convert-strategies'
 import './style.css'
 import DebugTab from './tabs/DebugTab'
 import DisplayTab from './tabs/DisplayTab'
-import MetDataTab from './tabs/MetDataTab'
 import MovesTab from './tabs/MovesTab'
 import NotesDisplay from './tabs/NotesTab'
 import OtherDisplay from './tabs/OtherTab'
 import RecentSaveTab from './tabs/RecentSaveTab'
 import RibbonsDisplay from './tabs/RibbonsTab'
 import StatsDisplay from './tabs/StatsTab'
-import SummaryDisplay from './tabs/SummaryTab'
+import SummaryTab from './tabs/SummaryTab'
 import TrainersDisplay from './tabs/TrainersTab'
 
 export type PokemonDetailsModalProps = {
@@ -96,47 +95,51 @@ export default function PokemonDetailsModal(props: PokemonDetailsModalProps) {
     <Dialog.Root open onOpenChange={(open) => !open && onClose?.()}>
       <Dialog.Portal>
         <Dialog.Backdrop />
-        <Dialog.Popup className="pokemon-modal">
-          <VisuallyHidden>
-            <Dialog.Title>Pokémon Details</Dialog.Title>
-            <Dialog.Description>Detailed information about the selected Pokémon</Dialog.Description>
-          </VisuallyHidden>
-          <Fallback>
-            {mon && <ModalContents mon={mon} />}
-            {error && <MessageRibbon type="error">{error}</MessageRibbon>}
-          </Fallback>
-          {mon && (
-            <div className="modal-footer">
-              <Flex gap="1" align="center" minWidth="7rem">
-                <PokemonIcon
-                  nationalDex={mon.nationalDex}
-                  formIndex={mon.formIndex}
-                  style={{ width: '1rem', height: '1rem' }}
-                />
-                {mon.nickname}
-              </Flex>
-              <Flex gap="1" align="center" minWidth="5rem">
-                <Badge.Game
-                  originGame={mon.gameOfOrigin}
-                  plugin={mon.pluginOrigin}
-                  style={{ minWidth: 15, height: 15 }}
-                />
-                {mon.trainerName}
-              </Flex>
-              {mon.personalityValue && (
-                <code>PID {mon.personalityValue.toString(16).padStart(8, '0')}</code>
-              )}
-              <div>Level {mon.getLevel()}</div>
-              <div style={{ flex: 1 }} />
-              {mon instanceof OHPKM && mon.startedTrackingTimestamp && (
-                <>
-                  <div>OpenHome ID: {mon.openhomeId}</div>
-                  <div>Tracked since {mon.startedTrackingTimestamp?.format('MMMM D, YYYY')}</div>
-                </>
-              )}
-            </div>
-          )}
-        </Dialog.Popup>
+        <Dialog.Viewport>
+          <Dialog.Popup className="pokemon-modal">
+            <VisuallyHidden>
+              <Dialog.Title>Pokémon Details</Dialog.Title>
+              <Dialog.Description>
+                Detailed information about the selected Pokémon
+              </Dialog.Description>
+            </VisuallyHidden>
+            <Fallback>
+              {mon && <ModalContents mon={mon} />}
+              {error && <MessageRibbon type="error">{error}</MessageRibbon>}
+            </Fallback>
+            {mon && (
+              <div className="modal-footer">
+                <Flex gap="1" align="center" minWidth="7rem">
+                  <PokemonIcon
+                    nationalDex={mon.nationalDex}
+                    formIndex={mon.formIndex}
+                    style={{ width: '1rem', height: '1rem' }}
+                  />
+                  {mon.nickname}
+                </Flex>
+                <Flex gap="1" align="center" minWidth="5rem">
+                  <Badge.Game
+                    originGame={mon.gameOfOrigin}
+                    plugin={mon.pluginOrigin}
+                    style={{ minWidth: 15, height: 15 }}
+                  />
+                  {mon.trainerName}
+                </Flex>
+                {mon.personalityValue && (
+                  <code>PID {mon.personalityValue.toString(16).padStart(8, '0')}</code>
+                )}
+                <div>Level {mon.getLevel()}</div>
+                <div style={{ flex: 1 }} />
+                {mon instanceof OHPKM && mon.startedTrackingTimestamp && (
+                  <>
+                    <div>OpenHome ID: {mon.openhomeId}</div>
+                    <div>Tracked since {mon.startedTrackingTimestamp?.format('MMMM D, YYYY')}</div>
+                  </>
+                )}
+              </div>
+            )}
+          </Dialog.Popup>
+        </Dialog.Viewport>
         {navigateLeft && (
           <button className="modal-arrow modal-arrow-left" onClick={navigateLeftWithIndicator}>
             <ArrowLeftIcon />
@@ -188,22 +191,22 @@ function ModalContents(props: ModalContentsProps) {
             disabled={showOriginal}
             onChange={setDisplayFormat}
           />
-          <button
+          <OhoButton
             className="mini-button"
-            onClick={() => {
+            iconOnly
+            onClickAsync={async () => {
               displayMonOrFallback.refreshChecksum?.()
-              backend.saveLocalFile(
+              await backend.saveLocalFile(
                 new Uint8Array(displayMonOrFallback.toBytes()),
                 `${displayMonOrFallback.nickname}.${displayMonOrFallback.format.toLocaleLowerCase()}`
               )
             }}
           >
             <MdDownload style={{ color: 'white' }} />
-          </button>
+          </OhoButton>
         </Flex>
         <SideTabs.Tab value="summary">Summary</SideTabs.Tab>
         <SideTabs.Tab value="moves">Moves</SideTabs.Tab>
-        <SideTabs.Tab value="met_data">Met Data</SideTabs.Tab>
         <SideTabs.Tab value="stats">Stats</SideTabs.Tab>
         <SideTabs.Tab value="ribbons">Ribbons</SideTabs.Tab>
         <SideTabs.Tab value="other">Other</SideTabs.Tab>
@@ -237,13 +240,10 @@ function ModalContents(props: ModalContentsProps) {
         (mon) => (
           <Fallback>
             <SideTabs.Panel value="summary">
-              <SummaryDisplay mon={mon} />
+              <SummaryTab mon={mon} />
             </SideTabs.Panel>
             <SideTabs.Panel value="moves">
               <MovesTab mon={mon} />
-            </SideTabs.Panel>
-            <SideTabs.Panel value="met_data">
-              <MetDataTab mon={mon} />
             </SideTabs.Panel>
             <SideTabs.Panel value="stats">
               <StatsDisplay mon={mon} />
@@ -282,11 +282,7 @@ function ModalContents(props: ModalContentsProps) {
               <Fallback>
                 <HexDisplay
                   data={new Uint8Array(mon.toBytes({ includeExtraFields: true }))}
-                  format={
-                    isRomHackFormat(mon.format)
-                      ? undefined
-                      : (mon.format as keyof typeof FileSchemas | 'OHPKM')
-                  }
+                  format={isRomHackFormat(mon.format) ? undefined : mon.format}
                 />
               </Fallback>
             </SideTabs.Panel>

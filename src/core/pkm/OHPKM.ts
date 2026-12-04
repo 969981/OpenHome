@@ -1,6 +1,6 @@
 import { PKMInterface } from '@openhome-core/pkm/interfaces'
 import { isWasmFormat, WasmPkmFormat } from '@openhome-core/pkm/PKM'
-import { Gen34ContestRibbons, Gen34TowerRibbons } from '@openhome-core/resources'
+import { Gen34ContestRibbons, Gen34TowerRibbons, Moves } from '@openhome-core/resources'
 import { NationalDex } from '@openhome-core/resources/consts/NationalDex'
 import {
   LZA_BASE_TM_BYTES,
@@ -12,6 +12,7 @@ import {
   movesFromSwshTrFlags,
   SWSH_TR_BYTE_COUNT,
 } from '@openhome-core/resources/moves/flags'
+import { PluginIdentifier } from '@openhome-core/tauri/spectaCommands'
 import {
   expectExhaustive,
   getFlag,
@@ -41,6 +42,7 @@ import {
   Lookup,
   MetadataSummaryLookup,
   NatureIndex,
+  OhpkmWasm,
   OriginGames,
   PidGenerationParametersJs,
   PkmFormat,
@@ -59,8 +61,7 @@ import {
 } from '@pkm-rs/pkg'
 import dayjs, { Dayjs } from 'dayjs'
 import Prando from 'prando'
-import { OhpkmV2 as OhpkmV2Wasm } from '../../../pkm_rs/pkg'
-import { PluginIdentifier, SAV } from '../save/interfaces'
+import { SAV } from '../save/interfaces'
 import { PkmConverter } from './conversion/converter'
 import { isEvolution } from './Lookup'
 import {
@@ -74,7 +75,7 @@ import {
 import { AllPKMFields } from './util/pkmInterface'
 import { convertPokeDate, convertPokeDateOptional } from './wasm/convert'
 
-export class OHPKM extends OhpkmV2Wasm implements PKMInterface {
+export class OHPKM extends OhpkmWasm implements PKMInterface {
   static getFormat() {
     return 'OHPKM'
   }
@@ -139,9 +140,9 @@ export class OHPKM extends OhpkmV2Wasm implements PKMInterface {
       this.secretID = other.secretID
       this.exp = other.exp
 
-      this.moves = other.moves as FourMoves
+      this.moves = other.moves
       this.movePP = adjustMovePPBetweenFormats(this, other)
-      this.movePPUps = other.movePPUps as FourMoves
+      this.movePPUps = other.movePPUps
 
       this.nickname = other.nickname
       if (this.nicknameMatchesSpeciesIgnoreCase()) {
@@ -172,7 +173,7 @@ export class OHPKM extends OhpkmV2Wasm implements PKMInterface {
         this.nature = other.nature ?? NatureIndex.newFromModulo(other.exp)
 
         this.personalityValue = generatePk3CompatiblePid(
-          PidGenerationParametersJs.new(
+          PidGenerationParametersJs.seeded_random_pid(
             other.nationalDex,
             other.formIndex,
             other.nature,
@@ -180,7 +181,10 @@ export class OHPKM extends OhpkmV2Wasm implements PKMInterface {
             other.isShiny(),
             other.formIndex,
             other.trainerID,
-            other.secretID
+            other.secretID,
+            other.dvs
+              ? (other.dvs.atk << 12) | (other.dvs.def << 8) | (other.dvs.spc << 4) | other.dvs.spe // hp is derived from other dvs, and this needs to fit in a u32
+              : other.exp & 0xffffffff
           ),
           new PkmConverter(other.format, getDefaultConvertStrategy()).pidModificationStrategy(
             'Odds8192'
@@ -354,10 +358,6 @@ export class OHPKM extends OhpkmV2Wasm implements PKMInterface {
       this.unknownA0 = other.unknownA0
       this.unknownF3 = other.unknownF3
 
-      this.tmFlagsLzaBase = other.tmFlagsLzaBase
-      this.tmFlagsLzaDlc = other.tmFlagsLzaDlc
-      this.plusMoveFlags = other.plusMoveFlags?.clone()
-
       if (other.heightScalar !== undefined && other.weightScalar !== undefined) {
         this.heightScalar = other.heightScalar
         this.weightScalar = other.weightScalar
@@ -406,12 +406,12 @@ export class OHPKM extends OhpkmV2Wasm implements PKMInterface {
   }
 
   static defaultWithSpecies(nationalDex: number, formIndex: number) {
-    const bytes = OhpkmV2Wasm.defaultWithSpecies(nationalDex, formIndex).toByteArray()
+    const bytes = OhpkmWasm.defaultWithSpecies(nationalDex, formIndex).toByteArray()
     return OHPKM.fromBytes(bytes.buffer)
   }
 
   private static fromWasmImpl(mon: WasmPkmFormat): OHPKM {
-    return new OHPKM(mon.inner.toOhpkm().toByteArray())
+    return new OHPKM(mon.intoOhpkmWasm().toByteArray())
   }
 
   // getters / setters
@@ -594,7 +594,7 @@ export class OHPKM extends OhpkmV2Wasm implements PKMInterface {
   }
 
   get plusMovesLza() {
-    return this.plusMoveFlags?.getMoveIds() ?? []
+    return Array.from(this.plusMoveFlags?.getMoveIds() ?? []).map((id) => Moves[id])
   }
 
   unionPlusFlagsLza(otherPlusFlags: PlusMoveFlags) {
@@ -1127,6 +1127,8 @@ function monFormatToOriginalDataTag(format: PkmFormat): Option<Tag> {
       return Tag.Pb7
     case 'PK8':
       return Tag.Pk8
+    case 'PH4':
+      return Tag.Ph4
     case 'PA8':
       return Tag.Pa8
     case 'PB8':
@@ -1171,6 +1173,8 @@ export function originalDataTagToMonFormat(tag: Tag): PkmFormat {
       return 'PB7'
     case Tag.Pk8:
       return 'PK8'
+    case Tag.Ph4:
+      return 'PH4'
     case Tag.Pa8:
       return 'PA8'
     case Tag.Pb8:
@@ -1292,7 +1296,7 @@ function deepEqual(first?: object, second?: object): boolean {
   return first === second
 }
 
-type IndexableObject = object & Record<string, any>
+type IndexableObject = object & Record<string, unknown>
 
 function objectsEqual(object1: IndexableObject, object2: IndexableObject) {
   if (object1 === null || object2 === null) {

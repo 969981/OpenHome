@@ -19,13 +19,13 @@ import * as stringLogic from '../util/stringConversion'
 import * as types from '../util/types'
 import { MoveFilter } from '../util/util'
 import { PkmConverter } from './conversion/converter'
-import { PkmConstructorOptions } from './PKM'
+import { PkmConstructorOptions } from './types'
 
 export default class PK2 {
   static getFormat() {
     return 'PK2' as const
   }
-  format: 'PK2' = 'PK2'
+  format = 'PK2' as const
   static getBoxSize() {
     return 32
   }
@@ -170,8 +170,8 @@ export default class PK2 {
       this.metLocationIndex = metData.locationIndex
       this.statusCondition = 0
       this.currentHP = other.currentHP ?? 0
-      this.trainerName = other.trainerName
-      this.nickname = converter.nickname(other)
+      this.trainerName = other.trainerName.slice(0, 7)
+      this.nickname = converter.nickname(other, 10)
       this.trainerGender = other.trainerGender
       this.level = this.getLevel()
     }

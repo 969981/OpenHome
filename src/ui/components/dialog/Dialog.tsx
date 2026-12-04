@@ -1,4 +1,6 @@
 import { Dialog as BaseUiDialog } from '@base-ui/react/dialog'
+import { useLayoutEffect, useState } from 'react'
+import OhoButton, { OhoButtonProps } from '../OhoButton'
 import styles from './Dialog.module.css'
 
 export type DialogContainerProps = React.ComponentProps<typeof BaseUiDialog.Popup> &
@@ -9,9 +11,7 @@ export const Dialog = {
   Trigger: (props: React.ComponentProps<typeof BaseUiDialog.Trigger>) => (
     <BaseUiDialog.Trigger {...props} />
   ),
-  Portal: (props: React.ComponentProps<typeof BaseUiDialog.Portal>) => (
-    <BaseUiDialog.Portal container={document.getElementById('app-container')} {...props} />
-  ),
+  Portal: DialogPortal,
   Backdrop: (props: React.ComponentProps<typeof BaseUiDialog.Backdrop>) => (
     <BaseUiDialog.Backdrop {...props} className={styles.Backdrop} />
   ),
@@ -39,13 +39,33 @@ export const Dialog = {
   Description: (props: React.ComponentProps<typeof BaseUiDialog.Description>) => (
     <BaseUiDialog.Description {...props} />
   ),
-  Close: (
-    props: React.ComponentProps<typeof BaseUiDialog.Close> & { color?: 'destructive' | 'theme' }
-  ) => <BaseUiDialog.Close data-color={props.color} {...props} className={styles.Button} />,
+  Close: (props: OhoButtonProps) => (
+    <BaseUiDialog.Close
+      render={<OhoButton variant="solid" {...props} size={'1'} style={{ height: '1.5rem' }} />}
+    />
+  ),
+  Action: (props: OhoButtonProps) => (
+    <OhoButton variant="solid" {...props} size={'1'} style={{ height: '1.5rem' }} />
+  ),
   Actions: (props: React.HTMLAttributes<HTMLDivElement>) => (
     <div {...props} className={styles.Actions} />
   ),
-  Action: (
-    props: React.HTMLAttributes<HTMLButtonElement> & { color?: 'destructive' | 'theme' }
-  ) => <button data-color={props.color} {...props} className={styles.Button} />,
+  Viewport: (props: React.ComponentProps<typeof BaseUiDialog.Viewport>) => (
+    <BaseUiDialog.Viewport className={styles.Viewport} {...props} />
+  ),
+}
+
+function findDialogPortalContainer() {
+  return document.getElementById('active-tab-content-container') // dialog should not consider tabs a part of the app width
+}
+
+function DialogPortal(props: React.ComponentProps<typeof BaseUiDialog.Portal>) {
+  const [container, setContainer] = useState<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    setContainer(findDialogPortalContainer())
+  }, [])
+
+  if (!container) return null
+
+  return <BaseUiDialog.Portal container={container} {...props} />
 }

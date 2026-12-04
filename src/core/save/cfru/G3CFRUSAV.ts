@@ -1,4 +1,5 @@
 import { PluginPKMInterface } from '@openhome-core/pkm/interfaces'
+import { PluginIdentifier } from '@openhome-core/tauri/spectaCommands'
 import {
   bytesToUint16LittleEndian,
   bytesToUint32LittleEndian,
@@ -7,8 +8,8 @@ import {
 } from '@openhome-core/util/byteLogic'
 import { $R, Option, R, Result } from '@openhome-core/util/functional'
 import { BinaryGender, Gen3Strings, Language, OriginGame } from '@pkm-rs/pkg'
-import { Box, BoxAndSlot, PluginIdentifier, PluginSAV } from '../interfaces'
-import { LookupType } from '../util'
+import { Box, BoxAndSlot, PluginSAV } from '../interfaces'
+import { LookupType } from '../types'
 import { PathData } from '../util/path'
 
 export const SAVE_SIZES_BYTES = [0x20000, 0x20010]
@@ -118,7 +119,7 @@ class G3CFRUSaveBackup<T extends PluginPKMInterface> {
       this.currentPCBox = 0
     }
     this.boxNames = []
-    this.boxesWithResults = new Array(boxCount)
+    this.boxesWithResults = Array(boxCount)
     for (let i = 0; i < boxCount; i++) {
       // TODO: More research into where BOX names are located
       this.boxesWithResults[i] = new Box('Box' + (i + 1), BOX_SLOTS)
@@ -264,10 +265,10 @@ export abstract class G3CFRUSAV<T extends PluginPKMInterface> extends PluginSAV<
       if (mon && slotMon) {
         try {
           // If mon is a OHPKM then convert to PK3RR
-          const mon =
+          const mon: T =
             slotMon instanceof this.pkmTypeClass ? slotMon : new this.pkmTypeClass(slotMon)
 
-          if (mon?.gameOfOrigin && mon?.nationalDex) pcBytes.set(new Uint8Array(mon.toPCBytes()), 0)
+          if (mon?.gameOfOrigin && mon?.nationalDex) pcBytes.set(new Uint8Array(mon.toBytes()), 0)
         } catch (e) {
           console.error(e)
         }

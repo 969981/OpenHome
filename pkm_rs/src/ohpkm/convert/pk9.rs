@@ -6,15 +6,15 @@ use super::OhpkmConvert;
 use crate::convert_strategy::ConvertStrategy;
 use crate::convert_strategy::PkmConverter;
 use crate::format::PkmFormat;
-use crate::gen8_swsh;
-use crate::gen9_sv::Pk9;
+use crate::gen9_sv::{CompassPk9, Pk9};
 use crate::ohpkm;
 use crate::ohpkm::OhpkmV2;
 use crate::ohpkm::id::OpenHomeId;
-use crate::ohpkm::v2_sections::ScarletVioletData;
 use crate::ohpkm::v2_sections::pkm_bytes::StoredPkmBytes;
+use crate::ohpkm::v2_sections::{PluginData, ScarletVioletData};
 use crate::result::{Error, Result};
 use crate::traits::HasSpeciesAndForm;
+use crate::{PluginIdentifier, gen8_swsh};
 
 impl OhpkmConvert for Pk9 {
     fn to_main_data(&self) -> ohpkm::v2_sections::MainDataV2 {
@@ -127,20 +127,14 @@ impl OhpkmConvert for Pk9 {
 
         let ability_index = if let Some(current_ability) = ohpkm.ability_index().change_bound() {
             current_ability
-        } else if let Some(ability_from_num) = form_metadata
-            .get_ability(ohpkm.ability_num())
-            .change_bound()
-        {
-            ability_from_num
-        } else if let Some(first_ability) = form_metadata
-            .get_ability(AbilityNumber::First)
-            .change_bound()
-        {
-            first_ability
+        } else if let Some(bound_checked) = form_metadata.ability_bounded(ohpkm.ability_num()) {
+            bound_checked
+        } else if let Some(fallback) = form_metadata.ability_bounded(AbilityNumber::First) {
+            fallback
         } else {
-            return Err(Error::AbilityIndex {
-                ability_index: form_metadata.get_ability(AbilityNumber::First).to_u16(),
-            });
+            return Err(Error::AbilityIndex(
+                form_metadata.get_ability(AbilityNumber::First).to_u16(),
+            ));
         };
 
         let mut mon =
@@ -194,7 +188,7 @@ impl OhpkmConvert for Pk9 {
                 obedience_level: ohpkm.obedience_level(),
                 egg_location_index: ohpkm.egg_location_index().unwrap_or(0),
                 met_location_index: met_data.location_index,
-                ball: if ohpkm.ball() <= Ball::Beast {
+                ball: if Pk9::ball_is_valid(ohpkm.ball()) {
                     ohpkm.ball()
                 } else {
                     Ball::Poke
@@ -236,15 +230,46 @@ impl OhpkmConvert for Pk9 {
     }
 
     fn bytes_to_stored(bytes: &[u8]) -> Result<StoredPkmBytes> {
+        Box::new(bytes.as_array().ok_or(Error::buffer_size_with_source(
+            "Pk9::OhpkmConvert::bytes_to_stored",
+            gen8_swsh::PKM_DATA_SIZE,
+            bytes.len(),
+        )))
+        .copied()
+        .map(Box::new)
+        .map(StoredPkmBytes::Pk9)
+    }
+}
+
+impl OhpkmConvert for CompassPk9 {
+    fn to_main_data(&self) -> ohpkm::v2_sections::MainDataV2 {
+        self.into_pk9().to_main_data()
+    }
+
+    fn to_sv_data(&self) -> Option<ScarletVioletData> {
+        self.into_pk9().to_sv_data()
+    }
+
+    fn to_plugin_data(&self) -> Option<PluginData> {
+        Some(PluginData {
+            plugin_origin: PluginIdentifier::Compass.to_string(),
+        })
+    }
+
+    fn from_ohpkm(ohpkm: &crate::ohpkm::OhpkmV2, strategy: ConvertStrategy) -> Result<Self> {
+        Pk9::from_ohpkm(ohpkm, strategy).map(Self::from_pk9)
+    }
+
+    fn bytes_to_stored(bytes: &[u8]) -> Result<StoredPkmBytes> {
         bytes
-            .try_into()
-            .map_err(|_| {
-                Error::buffer_size_with_source(
-                    "Pk9::OhpkmConvert::bytes_to_stored",
-                    gen8_swsh::PKM_DATA_SIZE,
-                    bytes.len(),
-                )
-            })
+            .as_array()
+            .ok_or(Error::buffer_size_with_source(
+                "CompassPk9::OhpkmConvert::bytes_to_stored",
+                gen8_swsh::PKM_DATA_SIZE,
+                bytes.len(),
+            ))
+            .copied()
+            .map(Box::new)
             .map(StoredPkmBytes::Pk9)
     }
 }

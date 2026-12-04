@@ -27,8 +27,8 @@ import {
   SWSH_TRANSFER_RESTRICTIONS_CT,
   USUM_TRANSFER_RESTRICTIONS,
 } from '@openhome-core/resources/consts/TransferRestrictions'
-import { PluginIdentifier } from '@openhome-core/save/interfaces'
 import { isRestricted } from '@openhome-core/save/util/TransferRestrictions'
+import { PluginIdentifier } from '@openhome-core/tauri/spectaCommands'
 import { getDisplayID, getHeightCalculated, getWeightCalculated } from '@openhome-core/util'
 import * as types from '@openhome-core/util/types'
 import { FourMoves, Stats } from '@openhome-core/util/types'
@@ -46,7 +46,6 @@ import {
   Geolocations,
   Language,
   OriginGames,
-  PlusMoveFlags,
   Pokerus,
   ShinyLeaves,
   StatsPreSplit,
@@ -70,7 +69,7 @@ const OtherDisplay = (props: { mon: OtherDisplayPkmData }) => {
   const tutorMovesLa = mon.tutorMovesLa
   const tmMovesSvBase = mon.tmMovesSv
   const tmMovesLza = mon.tmMovesLza
-  const plusMovesLza = Array.from(mon.plusMoveFlags?.getMoveIds() ?? []).map((id) => Moves[id])
+  const plusMovesLza = mon.plusMovesLza
 
   return (
     <div style={{ overflow: 'hidden', height: '100%' }}>
@@ -102,7 +101,7 @@ const OtherDisplay = (props: { mon: OtherDisplayPkmData }) => {
           value={
             mon.metLocationIndex === undefined
               ? '(not present)'
-              : `${getLocationStringOrOrigin(mon.gameOfOrigin, mon.metLocationIndex, mon.format, Language.English)} (${mon.metLocationIndex})` // todo: i18n
+              : `${getLocationStringOrOrigin(mon.gameOfOrigin, mon.metLocationIndex, mon.format, mon.nationalDex, mon.trainerID, mon.trainerName, Language.English)} (${mon.metLocationIndex})` // todo: i18n
           }
         />
         {mon.encryptionConstant !== undefined && (
@@ -435,12 +434,7 @@ const OtherDisplay = (props: { mon: OtherDisplayPkmData }) => {
           mon.nationalDex,
           mon.formIndex,
           mon.extraFormIndex
-        ) && (
-          <AttributeRow
-            label="Gen 1/2 ID"
-            value={getMonGen12Identifier(mon as PKMInterface & { dvs: StatsPreSplit })}
-          />
-        )}
+        ) && <AttributeRow label="Gen 1/2 ID" value={getMonGen12Identifier(mon)} />}
         {!isRestricted(
           HGSS_TRANSFER_RESTRICTIONS,
           mon.nationalDex,
@@ -637,7 +631,7 @@ export type OtherDisplayPkmData = {
   teraTypeOriginal?: TeraType
   teraTypeOverride?: TeraType
   tmMovesLza?: Move[]
-  plusMoveFlags?: PlusMoveFlags
+  plusMovesLza?: Move[]
   tmMovesSv?: Move[]
   tmMovesSVDLC?: Move[]
   trMovesSwSh?: Move[]

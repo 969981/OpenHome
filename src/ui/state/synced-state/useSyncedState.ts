@@ -38,7 +38,7 @@ export function useSyncedState<State, Action = State, RustState = State>(
     async (action: Action) => {
       const updatedState = stateReducer(stateCache, action)
       setStateCache(updatedState)
-      return await stateUpdater(updatedState)
+      return stateUpdater(updatedState)
     },
     [stateCache, stateReducer, stateUpdater]
   )
@@ -61,7 +61,7 @@ export function useSyncedState<State, Action = State, RustState = State>(
   }, [backend, convertRustState, identifier])
 
   const loadAndCacheState = useCallback(async () => {
-    stateGetter()
+    await stateGetter()
       .then(
         R.match(
           (data) => {
@@ -83,9 +83,9 @@ export function useSyncedState<State, Action = State, RustState = State>(
   useEffect(() => {
     if (!stateCache && !loading) {
       setLoading(true)
-      loadAndCacheState().finally(() => {
-        setLoading(false)
-      })
+      loadAndCacheState()
+        .catch(console.error)
+        .finally(() => setLoading(false))
     }
   }, [loadAndCacheState, loading, stateCache, identifier])
 

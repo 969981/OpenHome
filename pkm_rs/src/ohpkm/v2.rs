@@ -1,12 +1,12 @@
-use std::num::NonZeroU64;
-
 use super::v2_sections::{
     GameboyData, Gen45Data, Gen67Data, LearnedMoves, LegendsArceusData, LegendsZaData, MainDataV2,
     MonTags, MostRecentSave, Notes, PastHandlerDataV2, PluginData, SV_BASE_TM_BYTES_EXCLUDE_UNUSED,
     ScarletVioletData, SwordShieldData,
 };
-use crate::convert_strategy::{PidGenerationParameters, PidModificationStrategy};
-use crate::gen9_lza::PlusMoveFlags;
+use crate::convert_strategy::{
+    PidGenerationParameters, PidInitialization, PidModificationStrategy,
+};
+use crate::gen9_lza::{LZA_BASE_TM_BYTES, LZA_DLC_TM_BYTES, PlusMoveFlags};
 use crate::ohpkm::OhpkmConvert;
 #[allow(deprecated)]
 use crate::ohpkm::deprecated::PastHandlerDataV1;
@@ -15,46 +15,41 @@ use crate::ohpkm::id::OpenHomeId;
 use crate::ohpkm::issues::OhpkmIssue;
 use crate::ohpkm::v1::OhpkmV1;
 use crate::ohpkm::v2_sections::UnknownHandlerSave;
-use crate::ohpkm::v2_sections::pkm_bytes::{OriginalBackup, StoredPkmBytes, UnconvertedPkm};
+use crate::ohpkm::v2_sections::pkm_bytes::{OriginalBackup, StoredPkmBytes};
 use crate::result::{Error, Result};
 use crate::sectioned_data::{DataSection, SectionTag, SectionedData};
 use crate::traits::{HasSpeciesAndForm, IsShiny, PkmBytes};
 
-#[cfg(feature = "wasm")]
-use arrayref::array_ref;
 use num_enum::{IntoPrimitive, TryFromPrimitive};
 use pkm_rs_resources::abilities::AbilityIndexBounded;
 use pkm_rs_resources::ball::Ball;
 use pkm_rs_resources::moves::{MoveIndex, MoveSlot, MoveSlots, la_tutor, lza_tm, sv_tm, swsh_tr};
 use pkm_rs_resources::natures::{NatureIndex, WithNature};
 use pkm_rs_resources::ribbons::{ModernRibbon, OpenHomeRibbon, OpenHomeRibbonSet};
-use pkm_rs_resources::species::SpeciesForm;
-use pkm_rs_resources::species::SpeciesMetadata;
-#[cfg(feature = "wasm")]
-use pkm_rs_types::TsResult;
+use pkm_rs_resources::species::{SpeciesForm, SpeciesMetadata};
 use pkm_rs_types::strings::SizedUtf16String;
 use pkm_rs_types::{
-    AbilityNumber, BinaryGender, ContestStats, FlagSet, Gender, Geolocations, HyperTraining, Ivs,
-    Language, MarkingsSixShapesColors, OriginGame, PkmType, PokeDate, Pokerus, ShinyLeaves, Stats8,
-    Stats16Le, StatsPreSplit, TeraType, TrainerData, TrainerMemory,
+    AbilityNumber, BinaryGender, ContestStats, Dvs, FlagSet, Gender, Geolocations, HyperTraining,
+    Ivs, Language, MarkingsSixShapesColors, NationalDex, OriginGame, PkmType, PokeDate, Pokerus,
+    ShinyLeaves, Stats8, Stats16Le, StatsPreSplit, TeraType, TrainerData, TrainerMemory,
 };
-use pkm_rs_types::{Dvs, NationalDex};
 use serde::Serialize;
+use std::num::NonZeroU64;
 use strum_macros::Display;
 
+#[cfg(feature = "wasm")]
+use arrayref::array_ref;
 #[cfg(feature = "wasm")]
 use pkm_rs_resources::abilities::AbilityIndexWasm;
 #[cfg(feature = "randomize")]
 use pkm_rs_types::randomize::Randomize;
 #[cfg(feature = "wasm")]
-use pkm_rs_types::{JsResult, TryIntoTs};
+use pkm_rs_types::{JsResult, TryIntoTs, TsResult};
 #[cfg(feature = "wasm")]
 use tsify::Ts;
 #[cfg(feature = "wasm")]
 use wasm_bindgen::prelude::*;
 
-#[cfg(feature = "wasm")]
-use crate::gen9_lza::{LZA_BASE_TM_BYTES, LZA_DLC_TM_BYTES};
 #[cfg(feature = "wasm")]
 use crate::gen9_sv;
 #[cfg(feature = "wasm")]
@@ -137,7 +132,7 @@ pub enum OhpkmSectionTag {
     MostRecentSave = 0x0B,
     Tag = 0x0C,
     OriginalBackup = 0x0D,
-    UnconvertedPkm = 0x0E,
+    //  UNUSED:  0x0E,
     PastHandlerV2 = 0x0F,
     LearnedMoves = 0x10,
 
@@ -169,7 +164,6 @@ impl OhpkmSectionTag {
             Self::MostRecentSave => 31,
             Self::Tag => 0,
             Self::OriginalBackup => 2, // Size of the tag
-            Self::UnconvertedPkm => 2, // Size of the tag
             Self::LearnedMoves => 2,   // Size of length field
 
             #[allow(deprecated)]
@@ -194,7 +188,7 @@ impl SectionTag for OhpkmSectionTag {
 
 #[derive(Default, Debug, Clone, Serialize)]
 #[cfg_attr(feature = "randomize", derive(Randomize))]
-#[cfg_attr(feature = "wasm", wasm_bindgen)]
+#[cfg_attr(feature = "wasm", wasm_bindgen(js_name = OhpkmWasm))]
 pub struct OhpkmV2 {
     main_data: MainDataV2,
     gameboy_data: Option<GameboyData>,
@@ -214,9 +208,6 @@ pub struct OhpkmV2 {
     #[cfg_attr(feature = "randomize", randomize(skip))]
     #[serde(skip)]
     original_data: Option<OriginalBackup>,
-    #[cfg_attr(feature = "randomize", randomize(skip))]
-    #[serde(skip)]
-    unconverted_pkm: Option<UnconvertedPkm>,
 }
 
 type DataUpdated = bool;
@@ -227,8 +218,18 @@ impl OhpkmV2 {
             main_data: other.to_main_data(),
             gen67_data: other.to_gen_67_data(),
             swsh_data: other.to_swsh_data(),
+            la_data: other.to_la_data(),
             sv_data: other.to_sv_data(),
-            ..Default::default()
+            lza_data: other.to_lza_data(),
+            learned_moves: other.to_learned_moves(),
+            gameboy_data: None,
+            gen45_data: None,
+            handler_data: Vec::new(),
+            plugin_data: other.to_plugin_data(),
+            notes: None,
+            most_recent_save: None,
+            tags: None,
+            original_data: None,
         };
 
         ohpkm.regenerate_openhome_id();
@@ -443,11 +444,11 @@ impl OhpkmV2 {
         self.main_data.battle_memory_count = v;
     }
 
-    pub const fn ribbons(&self) -> OpenHomeRibbonSet<16> {
+    pub const fn ribbons(&self) -> OpenHomeRibbonSet {
         self.main_data.ribbons
     }
 
-    pub const fn set_ribbons(&mut self, v: OpenHomeRibbonSet<16>) {
+    pub const fn set_ribbons(&mut self, v: OpenHomeRibbonSet) {
         self.main_data.ribbons = v;
     }
 
@@ -1223,19 +1224,12 @@ impl OhpkmV2 {
         }
     }
 
-    pub fn alpha_move(&self) -> Option<u16> {
-        Some(self.la_data?.alpha_move)
+    pub fn alpha_move(&self) -> MoveSlot {
+        self.la_data.unwrap_or_default().alpha_move
     }
 
-    pub fn set_alpha_move(&mut self, value: Option<u16>) {
-        match value {
-            Some(alpha_move) => self.la_data.get_or_insert_default().alpha_move = alpha_move,
-            None => {
-                if let Some(la_data) = &mut self.la_data {
-                    la_data.alpha_move = 0
-                }
-            }
-        }
+    pub fn set_alpha_move(&mut self, value: MoveSlot) {
+        self.la_data.get_or_insert_default().alpha_move = value
     }
 
     pub fn move_flags_la(&self) -> Option<Vec<u8>> {
@@ -1308,19 +1302,12 @@ impl OhpkmV2 {
         }
     }
 
-    pub fn is_alpha(&self) -> Option<bool> {
-        Some(self.la_data?.is_alpha)
+    pub const fn is_alpha(&self) -> bool {
+        self.main_data.is_alpha()
     }
 
-    pub fn set_is_alpha(&mut self, value: Option<bool>) {
-        match value {
-            Some(is_alpha) => self.la_data.get_or_insert_default().is_alpha = is_alpha,
-            None => {
-                if let Some(la_data) = &mut self.la_data {
-                    la_data.is_alpha = false
-                }
-            }
-        }
+    pub const fn set_is_alpha(&mut self, v: bool) {
+        self.main_data.set_is_alpha(v);
     }
 
     pub fn flag2_la(&self) -> Option<bool> {
@@ -1438,6 +1425,40 @@ impl OhpkmV2 {
         Some(self.lza_data?.plus_moves)
     }
 
+    pub fn tm_flags_lza_base(&self) -> Option<FlagSet<{ LZA_BASE_TM_BYTES }>> {
+        Some(self.lza_data?.tm_flags_base)
+    }
+
+    pub fn set_tm_flags_lza_base(&mut self, value: Option<FlagSet<{ LZA_BASE_TM_BYTES }>>) {
+        match value {
+            Some(flags) => {
+                self.lza_data.get_or_insert_default().tm_flags_base = flags;
+            }
+            None => {
+                if let Some(lza_data) = &mut self.lza_data {
+                    lza_data.tm_flags_base = FlagSet::default();
+                }
+            }
+        }
+    }
+
+    pub fn tm_flags_lza_dlc(&self) -> Option<FlagSet<{ LZA_DLC_TM_BYTES }>> {
+        Some(self.lza_data?.tm_flags_dlc)
+    }
+
+    pub fn set_tm_flags_lza_dlc(&mut self, value: Option<FlagSet<{ LZA_DLC_TM_BYTES }>>) {
+        match value {
+            Some(flags) => {
+                self.lza_data.get_or_insert_default().tm_flags_dlc = flags;
+            }
+            None => {
+                if let Some(lza_data) = &mut self.lza_data {
+                    lza_data.tm_flags_dlc = FlagSet::default();
+                }
+            }
+        }
+    }
+
     // Past Handlers
 
     pub fn handlers(&self) -> Vec<PastHandlerDataV2> {
@@ -1525,10 +1546,12 @@ impl OhpkmV2 {
     }
 
     pub fn original_data_bytes(&self) -> Option<StoredPkmBytes> {
-        self.original_data.map(|data| *data.tagged_bytes())
+        self.original_data
+            .as_ref()
+            .map(|data| data.tagged_bytes().to_owned())
     }
 
-    pub const fn set_original_data_bytes(&mut self, original_bytes: StoredPkmBytes) {
+    pub fn set_original_data_bytes(&mut self, original_bytes: StoredPkmBytes) {
         self.original_data = Some(OriginalBackup::new(original_bytes));
     }
 
@@ -1599,7 +1622,6 @@ impl OhpkmV2 {
             most_recent_save: None,
             tags: None,
             original_data: None,
-            unconverted_pkm: None,
         })
     }
 
@@ -1638,7 +1660,6 @@ impl OhpkmV2 {
             most_recent_save: MostRecentSave::extract_from(&sectioned_data)?,
             tags: MonTags::extract_from(&sectioned_data)?,
             original_data: OriginalBackup::extract_from(&sectioned_data)?,
-            unconverted_pkm: UnconvertedPkm::extract_from(&sectioned_data)?,
         };
 
         Ok(result)
@@ -1685,7 +1706,6 @@ impl OhpkmV2 {
             most_recent_save: MostRecentSave::extract_from(&sectioned_data).ok().flatten(),
             tags: MonTags::extract_from(&sectioned_data).ok().flatten(),
             original_data: OriginalBackup::extract_from(&sectioned_data).ok().flatten(),
-            unconverted_pkm: UnconvertedPkm::extract_from(&sectioned_data).ok().flatten(),
         };
 
         Ok(result)
@@ -1715,7 +1735,6 @@ impl OhpkmV2 {
             most_recent_save: None,
             tags: None,
             original_data: None,
-            unconverted_pkm: None,
         }
     }
 
@@ -1742,7 +1761,6 @@ impl OhpkmV2 {
             most_recent_save,
             tags,
             original_data,
-            unconverted_pkm,
         } = to_be_sectioned;
 
         sectioned_data
@@ -1760,8 +1778,7 @@ impl OhpkmV2 {
             .add_if_some(learned_moves)
             .add_if_some(most_recent_save)
             .add_if_some(tags)
-            .add_if_some(original_data)
-            .add_if_some(unconverted_pkm);
+            .add_if_some(original_data);
 
         sectioned_data
     }
@@ -1788,6 +1805,7 @@ impl OhpkmV2 {
         self.sync_learned_moves();
         self.update_la_mastered_moves_by_current_level();
         self.update_plus_moves_by_current_level();
+        self.copy_deprecated_la_alpha_fields();
 
         fixed_issues.append(&mut self.main_data.fix_errors());
 
@@ -1937,6 +1955,15 @@ impl OhpkmV2 {
             self.learned_moves = Some(learned_moves);
         }
     }
+
+    #[allow(deprecated)]
+    pub const fn copy_deprecated_la_alpha_fields(&mut self) {
+        if let Some(la_data) = self.la_data
+            && la_data.is_alpha
+        {
+            self.main_data.set_is_alpha(true);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1971,12 +1998,13 @@ impl From<&OhpkmV2> for PidGenerationParameters {
             },
             trainer_id: value.trainer_id(),
             secret_id: value.secret_id(),
+            initialization: PidInitialization::ExistingPid(value.personality_value()),
         }
     }
 }
 
 #[cfg(feature = "wasm")]
-#[wasm_bindgen]
+#[wasm_bindgen(js_class = OhpkmWasm)]
 #[allow(clippy::missing_const_for_fn)]
 impl OhpkmV2 {
     #[wasm_bindgen(constructor)]
@@ -2030,7 +2058,6 @@ impl OhpkmV2 {
             most_recent_save,
             tags,
             original_data,
-            unconverted_pkm,
         } = self;
 
         js_sys::Reflect::set(
@@ -2057,7 +2084,6 @@ impl OhpkmV2 {
         add_section_bytes_to_js_object(&obj, most_recent_save)?;
         add_section_bytes_to_js_object(&obj, tags)?;
         add_section_bytes_to_js_object(&obj, original_data)?;
-        add_section_bytes_to_js_object(&obj, unconverted_pkm)?;
 
         Ok(obj)
     }
@@ -3245,18 +3271,13 @@ impl OhpkmV2 {
 
     #[wasm_bindgen(getter = alphaMove)]
     pub fn alpha_move_js(&self) -> Option<u16> {
-        Some(self.la_data?.alpha_move)
+        self.alpha_move().to_raw()
     }
 
     #[wasm_bindgen(setter = alphaMove)]
     pub fn set_alpha_move_js(&mut self, value: Option<u16>) {
-        match value {
-            Some(alpha_move) => self.la_data.get_or_insert_default().alpha_move = alpha_move,
-            None => {
-                if let Some(la_data) = &mut self.la_data {
-                    la_data.alpha_move = 0
-                }
-            }
+        if let Some(value) = value {
+            self.set_alpha_move(MoveSlot::from_u16(value));
         }
     }
 
@@ -3351,20 +3372,13 @@ impl OhpkmV2 {
     }
 
     #[wasm_bindgen(getter = isAlpha)]
-    pub fn is_alpha_js(&self) -> Option<bool> {
-        Some(self.la_data?.is_alpha)
+    pub fn is_alpha_js(&self) -> bool {
+        self.is_alpha()
     }
 
     #[wasm_bindgen(setter = isAlpha)]
-    pub fn set_is_alpha_js(&mut self, value: Option<bool>) {
-        match value {
-            Some(is_alpha) => self.la_data.get_or_insert_default().is_alpha = is_alpha,
-            None => {
-                if let Some(la_data) = &mut self.la_data {
-                    la_data.is_alpha = false
-                }
-            }
-        }
+    pub fn set_is_alpha_js(&mut self, v: bool) {
+        self.set_is_alpha(v);
     }
 
     #[wasm_bindgen(getter = flag2LA)]
@@ -3455,7 +3469,9 @@ impl OhpkmV2 {
 
     #[wasm_bindgen(setter = teraTypeOverride)]
     pub fn set_tera_type_override_js(&mut self, value: Option<Ts<TeraType>>) -> Result<()> {
-        let value_rust = value.map(|t| t.to_rust()).transpose()?;
+        let value_rust = value
+            .map(|t| t.to_rust().map_err(Error::tsify))
+            .transpose()?;
 
         self.sv_data
             .get_or_insert(ScarletVioletData::default_generated_tera_type(
@@ -3515,23 +3531,15 @@ impl OhpkmV2 {
 
     #[wasm_bindgen(getter = tmFlagsLzaBase)]
     pub fn tm_flags_lza_base_wasm(&self) -> Option<Vec<u8>> {
-        Some(self.lza_data?.tm_flags_base.to_bytes().to_vec())
+        self.tm_flags_lza_base()
+            .map(|arr| arr.bytes().copied().collect())
     }
 
     #[wasm_bindgen(setter = tmFlagsLzaBase)]
     pub fn set_tm_flags_lza_base_wasm(&mut self, value: Option<Vec<u8>>) {
-        match value {
-            Some(flags) => {
-                let sized_array = array_ref![flags, 0, LZA_BASE_TM_BYTES];
-                self.lza_data.get_or_insert_default().tm_flags_base =
-                    FlagSet::<LZA_BASE_TM_BYTES>::from_bytes(*sized_array);
-            }
-            None => {
-                if let Some(lza_data) = &mut self.lza_data {
-                    lza_data.tm_flags_base = FlagSet::default();
-                }
-            }
-        }
+        self.set_tm_flags_lza_base(
+            value.map(|vec| FlagSet::from_bytes(*array_ref![vec, 0, LZA_BASE_TM_BYTES])),
+        )
     }
 
     #[wasm_bindgen(getter = tmFlagsLzaDlc)]
@@ -3721,7 +3729,7 @@ impl OhpkmV2 {
     // Original Data
     #[wasm_bindgen(getter = originalData)]
     pub fn original_data_js(&self) -> Option<OriginalDataJs> {
-        self.original_data.map(|d| OriginalDataJs {
+        self.original_data.as_ref().map(|d| OriginalDataJs {
             tag: d.tag(),
             data: d.data_as_bytes().to_vec(),
         })
@@ -3732,20 +3740,6 @@ impl OhpkmV2 {
         let pkm_bytes = StoredPkmBytes::new(tag, &data)?;
 
         self.original_data = Some(OriginalBackup::new(pkm_bytes));
-        Ok(())
-    }
-
-    // Unconverted PKM (Pokémon that have been opted out of intergenerational conversion)
-    #[wasm_bindgen(getter = unconvertedPkm)]
-    pub fn unconverted_pkm(&self) -> Option<Vec<u8>> {
-        Some(self.unconverted_pkm?.to_bytes())
-    }
-
-    #[wasm_bindgen(js_name = trySetUnconvertedPkm)]
-    pub fn try_set_unconverted_pkm(&mut self, tag: pkm_bytes::Tag, data: Vec<u8>) -> Result<()> {
-        let pkm_bytes = StoredPkmBytes::new(tag, &data)?;
-
-        self.unconverted_pkm = Some(UnconvertedPkm::new(pkm_bytes));
         Ok(())
     }
 

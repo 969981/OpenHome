@@ -21,7 +21,7 @@ import { OHPKM } from '../pkm/OHPKM'
 import { $R, Errorable, Option, R, range, Result } from '../util/functional'
 import { filterUndefined } from '../util/sort'
 import { Box, BoxAndSlot, OfficialSAV } from './interfaces'
-import { LookupType } from './util'
+import { LookupType } from './types'
 import { emptyPathData, PathData } from './util/path'
 
 const SAVE_SIZE_BYTES = 0x20000
@@ -117,7 +117,7 @@ export class G3SaveBackup {
 
   currentPCBox: number
 
-  boxesWithResults = new Array<Box<Result<Option<PK3>>>>(14)
+  boxesWithResults = Array<Box<Result<Option<PK3>>>>(14)
 
   firstSectorIndex: number = 0
 
@@ -248,7 +248,7 @@ export class G3SAV extends OfficialSAV<PK3> {
   primarySaveOffset: number
 
   origin: OriginGame
-  isPlugin: false = false
+  isPlugin = false as const
 
   boxRows = 5
   boxColumns = 6
@@ -437,7 +437,7 @@ export class G3SAV extends OfficialSAV<PK3> {
   }
 
   getMonAt(boxIndex: number, boxSlot: number): Option<PK3> {
-    let slotResult = this.boxesWithResults.at(boxIndex)?.boxSlots.at(boxSlot)
+    const slotResult = this.boxesWithResults.at(boxIndex)?.boxSlots.at(boxSlot)
     return $O(slotResult).map(R.dropError).get()
   }
 

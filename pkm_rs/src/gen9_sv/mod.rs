@@ -1,10 +1,10 @@
 #[cfg(feature = "wasm")]
 use crate::checksum::RefreshChecksum;
+#[cfg(feature = "wasm")]
+use crate::encryption::swish_crypto::SwishBlocks;
 use crate::result::Error;
 #[cfg(feature = "wasm")]
 use pk9_buffer::Pk9Buffer;
-use pkm_rs_resources;
-use pkm_rs_resources::abilities::AbilityIndexBounded;
 use pkm_rs_resources::metadata_source::MetadataSource;
 #[cfg(feature = "wasm")]
 use pkm_rs_resources::ribbons::ModernRibbon;
@@ -15,17 +15,21 @@ use pkm_rs_resources::species::metadata_table::source_has_form_metadata;
 use pkm_rs_types::randomize::Randomize;
 
 #[cfg(feature = "wasm")]
+mod compass;
+#[cfg(feature = "wasm")]
+pub use compass::*;
+#[cfg(feature = "wasm")]
 mod pk9;
 #[cfg(feature = "wasm")]
 pub use pk9::*;
 #[cfg(feature = "wasm")]
 mod pk9_buffer;
 #[cfg(feature = "wasm")]
-mod pokemon_index;
-#[cfg(feature = "wasm")]
-mod save_blocks;
-#[cfg(feature = "wasm")]
 mod sv_save;
+#[cfg(feature = "wasm")]
+mod sv_save_blocks;
+#[cfg(feature = "wasm")]
+mod wasm;
 
 #[cfg(feature = "wasm")]
 use pkm_rs_types::strings::SizedUtf16String;
@@ -47,15 +51,11 @@ const BOX_COLS: u8 = 6;
 pub(crate) const BOX_SLOTS: u8 = BOX_ROWS * BOX_COLS;
 #[cfg(feature = "wasm")]
 pub(crate) const BOX_NAME_LENGTH: usize = 34;
-const MAX_ABILITY_INDEX: u16 = 310; // Poison Puppeteer
-
 #[cfg(feature = "wasm")]
 const MAX_RIBBON_SV: usize = ModernRibbon::Partner as usize;
 
 pub const TM_FLAG_BYTE_LENGTH_BASE: usize = 25;
 pub const TM_FLAG_BYTE_LENGTH_DLC: usize = 13;
-
-pub type Pk9AbilityIndex = AbilityIndexBounded<MAX_ABILITY_INDEX>;
 
 #[cfg(feature = "wasm")]
 pub(crate) type BoxName = SizedUtf16String<BOX_NAME_LENGTH>;
@@ -64,7 +64,7 @@ pub(crate) type BoxName = SizedUtf16String<BOX_NAME_LENGTH>;
 pub struct Pk9SpeciesAndForm(SpeciesForm);
 
 impl Pk9SpeciesAndForm {
-    fn try_new(species_and_form: SpeciesForm) -> Option<Self> {
+    fn if_allowed(species_and_form: SpeciesForm) -> Option<Self> {
         if source_has_form_metadata(
             MetadataSource::ScarletViolet,
             species_and_form.get_ndex() as u16,
@@ -94,7 +94,7 @@ impl serde::Serialize for Pk9SpeciesAndForm {
 impl Randomize for Pk9SpeciesAndForm {
     fn randomized<R: rand::prelude::Rng>(rng: &mut R) -> Self {
         loop {
-            if let Some(randomized) = Self::try_new(SpeciesForm::randomized(rng)) {
+            if let Some(randomized) = Self::if_allowed(SpeciesForm::randomized(rng)) {
                 return randomized;
             }
         }
@@ -105,10 +105,9 @@ impl TryFrom<SpeciesForm> for Pk9SpeciesAndForm {
     type Error = Error;
 
     fn try_from(value: SpeciesForm) -> std::result::Result<Self, Self::Error> {
-        Self::try_new(value).ok_or(Error::other(&format!(
-            "invalid species form for pk9: {}/{}",
-            value.get_ndex(),
-            value.get_form_index()
+        let (national_dex, form_index) = value.split();
+        Self::if_allowed(value).ok_or(Error::other(&format!(
+            "invalid species form for pk9: {national_dex}/{form_index}"
         )))
     }
 }
@@ -153,4 +152,10 @@ mod tests {
 
         Ok(())
     }
+}
+
+#[cfg(feature = "wasm")]
+#[wasm_bindgen(js_name = isCompassSave)]
+pub fn is_compass_save(bytes: Box<[u8]>, key: u32) -> bool {
+    SwishBlocks::<u32>::from_bytes(bytes).is_ok_and(|blocks| blocks.has_raw_key(key))
 }

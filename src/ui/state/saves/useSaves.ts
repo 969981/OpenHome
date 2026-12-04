@@ -3,7 +3,7 @@ import { PKMInterface } from '@openhome-core/pkm/interfaces'
 import { OhpkmIdentifier } from '@openhome-core/pkm/Lookup'
 import { OHPKM } from '@openhome-core/pkm/OHPKM'
 import { getSaveRef, SAV, SaveIdentifier } from '@openhome-core/save/interfaces'
-import { SAVClass } from '@openhome-core/save/util'
+import { SAVClass } from '@openhome-core/save/types'
 import { buildSaveFile, getPossibleSaveTypes } from '@openhome-core/save/util/load'
 import { PathData } from '@openhome-core/save/util/path'
 import { $R, Errorable, Option, R, Result } from '@openhome-core/util/functional'
@@ -32,10 +32,10 @@ import { useMonLocationsInternal } from './useMonLocationsInternal'
 export type SavesAndBanksManager = Required<Omit<OpenSavesState, 'error' | 'homeData'>> & {
   allOpenSaves: readonly SAV[]
 
-  importMonsToLocation(mons: PKMInterface[], startingAt: MonLocation): Promise<OpenSavesState>
+  importMonsToLocation: (mons: PKMInterface[], startingAt: MonLocation) => Promise<OpenSavesState>
 
-  addSave(save: SAV): Promise<Result<SAV, SaveError>>
-  buildAndOpenSave: (filePath?: PathData) => Promise<Result<Option<SAV>, SaveError>>
+  addSave(save: SAV): Promise<Result<SAV, OpenSaveError>>
+  buildAndOpenSave: (filePath?: PathData) => Promise<Result<Option<SAV>, OpenSaveError>>
   removeSave(save: SAV): void
   saveBoxNavigateLeft(save: SAV): void
   saveBoxNavigateRight(save: SAV): void
@@ -132,6 +132,7 @@ export function useSaves(): SavesAndBanksManager {
   ): Promise<OpenSavesState> => {
     const addedMons: OHPKM[] = []
     const dest = startingAt
+    const newState = { ...openSavesState }
 
     if (dest.isHome) {
       let nextSlot = dest
@@ -180,10 +181,10 @@ export function useSaves(): SavesAndBanksManager {
         }
       }
 
-      openSavesState.openSaves[dest.saveIdentifier].save = tempSave
+      newState.openSaves[dest.saveIdentifier].save = tempSave
     }
 
-    return { ...openSavesState, openSaves: { ...openSavesState.openSaves } }
+    return { ...newState }
   }
 
   const saveBoxNavigateLeft = (save: SAV) => {
@@ -206,7 +207,7 @@ export function useSaves(): SavesAndBanksManager {
     })
   }
 
-  const addSave = async (save: SAV): Promise<Result<SAV, SaveError>> => {
+  const addSave = async (save: SAV): Promise<Result<SAV, OpenSaveError>> => {
     try {
       await backend.addRecentSave(getSaveRef(save))
       const result = await backend.registerInPokedex(pokedexUpdatesFromSave(save))
@@ -222,15 +223,17 @@ export function useSaves(): SavesAndBanksManager {
         await ohpkmStore.scanFullStoreAndFixHandlers(save)
       }
 
+      const lookupResult = await ohpkmStore.loadIfTrackedBatch(save.getAllMons())
+      if (R.isErr(lookupResult)) return R.Err({ type: 'OTHER', cause: lookupResult.error })
+
       const toUpdate: OhpkmStoreData = {}
-      for (const mon of save.getAllMons()) {
-        const trackedData = await ohpkmStore.loadIfTracked(mon)
-        if (trackedData) {
-          const updates = trackedData.syncWithGameData(mon, save)
+      for (const [mon, existingOhpkm] of lookupResult.data) {
+        if (existingOhpkm) {
+          const updates = existingOhpkm.syncWithGameData(mon, save)
 
           if (updates.length > 0) {
             void backend.log('DEBUG', `synced ${mon.nickname} with game data`, {
-              ohpkm_id: trackedData.openhomeId,
+              ohpkm_id: existingOhpkm.openhomeId,
               event: 'game_data_sync',
               updates,
             })
@@ -241,14 +244,14 @@ export function useSaves(): SavesAndBanksManager {
               'INFO',
               `${mon.nickname}: ${update.message ?? `Updated ${update.field} from ${JSON.stringify(update.prevValue)} to ${JSON.stringify(update.newValue)}`}`,
               {
-                ohpkm_id: trackedData.openhomeId,
+                ohpkm_id: existingOhpkm.openhomeId,
                 event: 'game_data_sync',
                 updates,
               }
             )
           }
 
-          toUpdate[trackedData.openhomeId] = trackedData
+          toUpdate[existingOhpkm.openhomeId] = existingOhpkm
         }
 
         mon.free?.()
@@ -263,7 +266,9 @@ export function useSaves(): SavesAndBanksManager {
     }
   }
 
-  const buildAndOpenSave = async (filePath?: PathData): Promise<Result<Option<SAV>, SaveError>> => {
+  const buildAndOpenSave = async (
+    filePath?: PathData
+  ): Promise<Result<Option<SAV>, OpenSaveError>> => {
     if (!filePath) {
       filePickerOpen.current = true
       const result = await backend.pickFile()
@@ -492,7 +497,7 @@ export function moveMonWithinSave(save: SAV, source: SaveMonLocation, dest: Save
   save.updatedBoxSlots.push({ box: source.box, boxSlot: source.boxSlot })
 }
 
-export type SaveError =
+export type OpenSaveError =
   | {
       type: 'ALREADY_OPEN'
     }
@@ -516,9 +521,9 @@ export type SaveError =
       cause: string
     }
 
-export type SaveErrorType = SaveError['type']
+export type OpenSaveErrorType = OpenSaveError['type']
 
-export function saveErrorTitle(errorType: SaveErrorType): string {
+export function saveErrorTitle(errorType: OpenSaveErrorType): string {
   switch (errorType) {
     case 'SELECT_FILE':
       return 'Error Selecting File'
@@ -535,7 +540,7 @@ export function saveErrorTitle(errorType: SaveErrorType): string {
   }
 }
 
-export function saveErrorMessage(error: SaveError): string {
+export function saveErrorMessage(error: OpenSaveError): string {
   switch (error.type) {
     case 'SELECT_FILE':
     case 'READ_FILE':
@@ -547,4 +552,76 @@ export function saveErrorMessage(error: SaveError): string {
     case 'ALREADY_OPEN':
       return 'The selected save file is already open'
   }
+}
+
+export type SaveErrorType =
+  | 'TransactionStart'
+  | 'TransactionCommit'
+  | 'IdentifierNotTracked'
+  | 'PkmConversion'
+  | 'SaveItemBagData'
+  | 'SaveWriter'
+  | 'Backend'
+  | 'ReloadLookup'
+
+export type SaveError = { _SaveErrorType: SaveErrorType; message: string }
+
+export const SaveError: Record<SaveErrorType, (message: string) => SaveError> = {
+  TransactionStart: (message: string): SaveError => ({
+    _SaveErrorType: 'TransactionStart',
+    message,
+  }),
+  TransactionCommit: (message: string): SaveError => ({
+    _SaveErrorType: 'TransactionCommit',
+    message,
+  }),
+  IdentifierNotTracked: (message: string): SaveError => ({
+    _SaveErrorType: 'IdentifierNotTracked',
+    message,
+  }),
+  PkmConversion: (message: string): SaveError => ({
+    _SaveErrorType: 'PkmConversion',
+    message,
+  }),
+  SaveItemBagData: (message: string): SaveError => ({
+    _SaveErrorType: 'SaveItemBagData',
+    message,
+  }),
+  SaveWriter: (message: string): SaveError => ({
+    _SaveErrorType: 'SaveWriter',
+    message,
+  }),
+  Backend: (message: string): SaveError => ({
+    _SaveErrorType: 'Backend',
+    message,
+  }),
+  ReloadLookup: (message: string): SaveError => ({
+    _SaveErrorType: 'ReloadLookup',
+    message,
+  }),
+}
+
+function formatErrorType(errorType: SaveErrorType): string {
+  switch (errorType) {
+    case 'TransactionStart':
+      return 'Error opening transaction'
+    case 'TransactionCommit':
+      return 'Error committing transaction'
+    case 'IdentifierNotTracked':
+      return 'Encountered identifier without tracking data'
+    case 'PkmConversion':
+      return 'Error converting OHPKM for save'
+    case 'SaveItemBagData':
+      return 'Error saving item bag'
+    case 'SaveWriter':
+      return 'Error encrypting or writing save to bytes'
+    case 'Backend':
+      return 'Unexpected backend error'
+    case 'ReloadLookup':
+      return 'Error reloading lookup tables'
+  }
+}
+
+export function formatSaveError(error: SaveError) {
+  return `${formatErrorType(error._SaveErrorType)}: ${error.message}`
 }

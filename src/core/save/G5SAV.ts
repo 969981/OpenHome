@@ -12,7 +12,8 @@ import { BinaryGender, ConvertStrategy, ExtraFormIndex, Language, OriginGame } f
 import { OHPKM } from '../pkm/OHPKM'
 import { gen45EmptySlotBytes } from './G4SAV'
 import { Box, BoxAndSlot, OfficialSAV } from './interfaces'
-import { hasDesmumeFooter, LookupType } from './util'
+import { LookupType } from './types'
+import { hasDesmumeFooter } from './util'
 import { PathData } from './util/path'
 
 const PC_OFFSET = 0x400
@@ -70,7 +71,7 @@ export abstract class G5SAV extends OfficialSAV<PK5> {
     const dataView = new DataView(this.bytes.buffer)
 
     this.filePath = path
-    this.boxes = new Array(G5SAV.BOX_COUNT)
+    this.boxes = Array(G5SAV.BOX_COUNT)
 
     if (bytesToUint32LittleEndian(bytes, 0) === 0xffffffff) {
       this.tooEarlyToOpen = true

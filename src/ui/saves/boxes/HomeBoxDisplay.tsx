@@ -1,11 +1,10 @@
 import { PKMInterface } from '@openhome-core/pkm/interfaces'
-import { OhpkmIdentifier } from '@openhome-core/pkm/Lookup'
 import { SortTypes } from '@openhome-core/pkm/sort'
 import { mapToObject } from '@openhome-core/util'
 import { $R, Option, R, range } from '@openhome-core/util/functional'
 import { isThenable } from '@openhome-core/util/promise'
 import OpenHomeCtxMenu from '@openhome-ui/components/context-menu/OpenHomeCtxMenu'
-import { Item, Separator, Submenu } from '@openhome-ui/components/context-menu/types'
+import { Item, LoadingItem, Separator, Submenu } from '@openhome-ui/components/context-menu/types'
 import { DebugDataDisplay } from '@openhome-ui/components/DebugDataDisplay'
 import DebugOnly from '@openhome-ui/components/DebugOnly'
 import PromptDialog from '@openhome-ui/components/dialog/PromptDialog'
@@ -18,18 +17,18 @@ import {
   RemoveIcon,
   SelectIcon,
 } from '@openhome-ui/components/Icons'
+import MiniButton from '@openhome-ui/components/MiniButton'
 import SearchFields from '@openhome-ui/components/search/SearchFields'
 import PokemonSearchModal from '@openhome-ui/components/search/SearchModal'
 import ToggleButton from '@openhome-ui/components/ToggleButton'
-import useDisplayError from '@openhome-ui/hooks/displayError'
+import { useDisplayError, useTitledErrorDisplay } from '@openhome-ui/hooks/displayError'
 import PokemonDetailsModal from '@openhome-ui/pokemon/PokemonDetailsModal'
 import {
   useDragSourceSupportsMon,
   useIsDraggingActive,
 } from '@openhome-ui/state-zustand/drag-and-drop/dragStore'
-import { useOhpkmStore } from '@openhome-ui/state/ohpkm'
 import useTrackedDataRecovery from '@openhome-ui/state/ohpkm/useTrackedDataRecovery'
-import { EMPTY_SLOT, HomeMonLocation, useSaves } from '@openhome-ui/state/saves'
+import { useSaves } from '@openhome-ui/state/saves'
 import { cssClass } from '@openhome-ui/util/style'
 import { Button, Card, DropdownMenu, Flex, Heading, TextField, Tooltip } from '@radix-ui/themes'
 import { ToggleGroup } from 'radix-ui'
@@ -46,9 +45,10 @@ import useMultiSelect from '../../state/drag-and-drop/useMultiSelect'
 import { useOpenHomeBoxNavigator } from '../util'
 import AllHomeBoxes from './AllHomeBoxes'
 import ArrowButton from './ArrowButton'
-import BoxCellAsync, { BoxSlotContents } from './BoxCellAsync'
+import BoxCellAsync from './BoxCellAsync'
 import DroppableSpace from './DroppableSpace'
 import './style.css'
+import { useCurrentHomeBox } from './useCurrentHomeBox'
 
 export type BoxViewMode = 'one' | 'all'
 
@@ -190,9 +190,7 @@ export default function HomeBoxDisplay() {
             )}
             <DropdownMenu.Root>
               <DropdownMenu.Trigger>
-                <Button className="mini-button" variant="outline" color="gray">
-                  <MenuIcon />
-                </Button>
+                <MiniButton icon={MenuIcon} />
               </DropdownMenu.Trigger>
               <DropdownMenu.Content>
                 {viewMode === 'one' && (
@@ -247,17 +245,11 @@ export default function HomeBoxDisplay() {
   )
 }
 
-type SlotData = {
-  monPromise: BoxSlotContents
-  location: HomeMonLocation
-  identifier: Option<OhpkmIdentifier>
-}
-
 function SingleBoxMonDisplay() {
-  const ohpkmStore = useOhpkmStore()
   const displayError = useDisplayError()
-  const { importMonsToLocation, getPendingMon } = useSaves()
-  const { getCurrentBox, getCurrentBank, removeAllHomeDupes } = useBanksAndBoxes()
+  const displayTitledError = useTitledErrorDisplay()
+  const { importMonsToLocation } = useSaves()
+  const { getCurrentBox, removeAllHomeDupes } = useBanksAndBoxes()
   const { multiSelectState: dragState, isSelected, toggleSelection } = useMultiSelect()
   const { sortHomeBox, sortAllHomeBoxes } = useBanksAndBoxes()
   const {
@@ -269,11 +261,6 @@ function SingleBoxMonDisplay() {
   } = useOpenHomeBoxNavigator()
 
   const currentBox = getCurrentBox()
-  const getById = ohpkmStore.tryLoadFromId
-  const lookupOhpkmById = useCallback(
-    (identifier: OhpkmIdentifier) => getById(identifier),
-    [getById]
-  )
 
   const TrackedDataRecovery = useTrackedDataRecovery()
   const dataRecoverySearchModal = {
@@ -291,7 +278,11 @@ function SingleBoxMonDisplay() {
     () => [
       Submenu.label('Sort this box...').with(
         ...SortTypes.map((sortType) =>
-          Item.label(`By ${sortType}`).action(() => sortHomeBox(currentBox.index, sortType))
+          LoadingItem.label(`By ${sortType}`).action(async () => {
+            await sortHomeBox(currentBox.index, sortType).then(
+              R.peekErr(displayTitledError('Error sorting box'))
+            )
+          })
         )
       ),
       Submenu.label('Sort all boxes...').with(
@@ -300,96 +291,38 @@ function SingleBoxMonDisplay() {
         )
       ),
     ],
-    [currentBox, sortAllHomeBoxes, sortHomeBox]
+    [currentBox, sortAllHomeBoxes, sortHomeBox, displayTitledError]
   )
 
   const removeDupesItem = Item.label('Remove duplicates from this box').action(removeAllHomeDupes)
 
-  const currentBankIndex = getCurrentBank().index
-  const currentBoxIndex = getCurrentBox().index
+  const currentBoxIndex = currentBox.index
 
-  const slots: SlotData[] = useMemo(
-    () =>
-      range(OPENHOME_BOX_SLOTS)
-        .map((index: number) => currentBox.identifiers.get(index))
-        .map((storedId, index) => {
-          const location: HomeMonLocation = {
-            bank: currentBankIndex,
-            box: currentBoxIndex,
-            boxSlot: index,
-            isHome: true,
-          }
-
-          let identifier = storedId
-          let monPromise: BoxSlotContents = R.Ok(undefined) as BoxSlotContents
-
-          // pendingMon means this slot is in the process of being updated, but needs to wait
-          // for the OHPKM data to be registered. In the meantime the pendingMon should be displayed
-          // for immediate visual feedback
-          const pendingMon = getPendingMon(location)
-          if (pendingMon === EMPTY_SLOT) {
-            identifier = undefined
-          } else if (pendingMon) {
-            if (typeof pendingMon === 'string') {
-              identifier = pendingMon
-            } else {
-              identifier = undefined
-              monPromise = R.Ok(pendingMon) as BoxSlotContents
-            }
-          }
-
-          if (identifier) {
-            const lookupResult = lookupOhpkmById(identifier)
-            if (isThenable(lookupResult)) {
-              monPromise = lookupResult
-            } else if (lookupResult) {
-              monPromise = lookupOhpkmById(identifier)
-            }
-          }
-
-          return { monPromise, location, identifier }
-        }),
-    [currentBankIndex, currentBox.identifiers, currentBoxIndex, getPendingMon, lookupOhpkmById]
-  )
+  const slots = useCurrentHomeBox()
 
   return (
     <>
       <OpenHomeCtxMenu sections={[contextElements, [removeDupesItem]]}>
         <div className="home-box-grid">
-          {slots.map(({ monPromise, location, identifier }, index) => {
+          {slots.map(({ monPromise, location, identifier, loading }, index) => {
             // if underlying data changes but this key doesn't, the box cell will be stale and may not display the correct species
-            let uniqueKey = identifier ?? `${currentBoxIndex}-${index}`
+            const uniqueKey = identifier ?? `${currentBoxIndex}-${index}`
 
-            let monNowOrLater: Option<PKMInterface> = undefined
-
-            // if (monPromise && !isThenable(monPromise) && isResult(monPromise)) {
-            //   if (R.isOk(monPromise)) {
-            //     monNowOrLater = monPromise.data
-            //   } else {
-            //     const { identifier } = monPromise.error
-            //     console.error(identifier)
-            //     return (
-            //       <MissingOhpkmIdPrompt
-            //         key={uniqueKey}
-            //         openhomeId={identifier}
-            //         location={location}
-            //       />
-            //     )
-            //   }
-            // }
+            const monNowOrLater: Option<PKMInterface> = undefined
 
             return (
               <BoxCellAsync
                 key={uniqueKey}
                 monPlaceholder={!isThenable(monNowOrLater) ? monNowOrLater : undefined}
                 monPromise={monPromise}
+                loading={loading}
                 onClick={() => setSelectedIndex(index)}
                 dragID={`home_${currentBoxIndex}_${index}`}
                 location={location}
                 openhomeId={identifier}
-                onDrop={(importedMons) => {
+                onDrop={async (importedMons) => {
                   if (importedMons) {
-                    importMonsToLocation(importedMons, location)
+                    await importMonsToLocation(importedMons, location)
                   }
                 }}
                 // don't allow a swap with a pokémon not supported by the source save
@@ -413,7 +346,7 @@ function SingleBoxMonDisplay() {
       </OpenHomeCtxMenu>
       <PokemonDetailsModal
         mon={selectedMon}
-        key={selectedMon?.openhomeId}
+        // key={selectedMon?.openhomeId}
         onClose={() => setSelectedIndex(undefined)}
         navigateRight={navigateRight}
         navigateLeft={navigateLeft}

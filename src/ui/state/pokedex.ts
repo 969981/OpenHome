@@ -13,9 +13,13 @@ export function usePokedex(): PokedexManager {
   const [loading, setLoading] = useState(false)
   const backend = useBackend()
 
-  backend.registerListeners({
-    onPokedexUpdate: setPokedexCache,
-  })
+  useEffect(() => {
+    const unlisten = backend.registerListeners({
+      onPokedexUpdate: setPokedexCache,
+    })
+
+    return unlisten
+  }, [backend])
 
   const loadAndCachePokedex = useCallback(async () => {
     if (pokedexCache) {
@@ -34,7 +38,9 @@ export function usePokedex(): PokedexManager {
   useEffect(() => {
     if (!pokedexCache && !loading) {
       setLoading(true)
-      loadAndCachePokedex().finally(() => setLoading(false))
+      loadAndCachePokedex()
+        .catch(console.error)
+        .finally(() => setLoading(false))
     }
   }, [loadAndCachePokedex, loading, pokedexCache])
 

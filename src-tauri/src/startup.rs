@@ -1,21 +1,31 @@
 use crate::data_controller::ToDataController;
+use crate::util;
 use crate::version;
-use crate::{logging, util};
 use openhome_core::data_controller::{DataController, DataDir, MONS_V2_DIR};
 use openhome_core::lookup::{GEN12_FILENAME, GEN345_FILENAME};
 use openhome_core::pkm_storage::StoredBankData;
 use openhome_core::{Error, Result};
-use std::path::Path;
-use tauri::{App, Emitter, Manager};
+use tauri::{App, Manager};
 
 const BANKS_FILENAME: &str = "banks.json";
+#[cfg(not(feature = "uitest"))]
 const LOGS_DIR: &str = "logs";
+
+#[cfg(not(feature = "uitest"))]
+use crate::logging;
+#[cfg(not(feature = "uitest"))]
+use std::path::Path;
+#[cfg(not(feature = "uitest"))]
+use tauri::Emitter;
 
 #[cfg(not(target_os = "linux"))]
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 pub fn run_app_startup(app: &App) -> Result<Vec<version::UpdateFeatures>> {
+    #[cfg(not(feature = "uitest"))]
     let handle = app.handle().clone();
+
+    #[cfg(not(feature = "uitest"))]
     logging::init_logging(
         &Path::join(
             &tauri::Manager::path(&handle)
@@ -72,25 +82,27 @@ fn initialize_storage(data_controller: &impl DataController) -> Result<()> {
         "pokedex.json",
         "recent_saves.json",
         "settings.json",
+        "item-bag.json",
     ];
 
     for obj_file in obj_files {
-        data_controller.create_default_json_file_if_not_exists::<&str, serde_json::Map<_, _>>(
-            DataDir::Storage,
-            &obj_file,
-        )?;
+        data_controller
+            .create_default_json_file_if_missing_or_null::<&str, serde_json::Map<_, _>>(
+                DataDir::Storage,
+                &obj_file,
+            )?;
     }
 
     let arr_files = ["save-folders.json"];
 
     for arr_file in arr_files {
-        data_controller.create_default_json_file_if_not_exists::<&str, Vec<String>>(
+        data_controller.create_default_json_file_if_missing_or_null::<&str, Vec<String>>(
             DataDir::Storage,
             &arr_file,
         )?;
     }
 
-    data_controller.create_default_json_file_if_not_exists::<&'static str, StoredBankData>(
+    data_controller.create_default_json_file_if_missing_or_null::<&'static str, StoredBankData>(
         DataDir::Storage,
         &BANKS_FILENAME,
     )?;

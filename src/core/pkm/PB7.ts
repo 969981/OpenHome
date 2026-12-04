@@ -20,7 +20,7 @@ import * as types from '../util/types'
 import { FourMoves } from '../util/types'
 import { getHeightCalculated, getWeightCalculated, MoveFilter } from '../util/util'
 import { PkmConverter } from './conversion/converter'
-import { PkmConstructorOptions } from './PKM'
+import { PkmConstructorOptions } from './types'
 import { modernStatCalc } from './util'
 import * as encryption from './util/encryption'
 
@@ -28,7 +28,7 @@ export default class PB7 {
   static getFormat() {
     return 'PB7' as const
   }
-  format: 'PB7' = 'PB7'
+  format = 'PB7' as const
   static getBoxSize() {
     return 260
   }
@@ -239,7 +239,7 @@ export default class PB7 {
       this.heightScalar = other.heightScalar
       this.weightScalar = other.weightScalar
       this.formArgument = other.formArgument
-      this.nickname = converter.nickname(other)
+      this.nickname = converter.nickname(other, 12)
 
       const moveFilter = MoveFilter.fromMoveIndices(LGPE_VALID_MOVES, this.format)
       this.moves = moveFilter.moves(other)

@@ -127,20 +127,14 @@ impl OhpkmConvert for Pk8 {
 
         let ability_index = if let Some(current_ability) = ohpkm.ability_index().change_bound() {
             current_ability
-        } else if let Some(ability_from_num) = form_metadata
-            .get_ability(ohpkm.ability_num())
-            .change_bound()
-        {
-            ability_from_num
-        } else if let Some(first_ability) = form_metadata
-            .get_ability(AbilityNumber::First)
-            .change_bound()
-        {
+        } else if let Some(bound_checked) = form_metadata.ability_bounded(ohpkm.ability_num()) {
+            bound_checked
+        } else if let Some(first_ability) = form_metadata.ability_bounded(AbilityNumber::First) {
             first_ability
         } else {
-            return Err(Error::AbilityIndex {
-                ability_index: form_metadata.get_ability(AbilityNumber::First).to_u16(),
-            });
+            return Err(Error::AbilityIndex(
+                form_metadata.get_ability(AbilityNumber::First).to_u16(),
+            ));
         };
 
         let mut mon = Self {
@@ -236,14 +230,14 @@ impl OhpkmConvert for Pk8 {
 
     fn bytes_to_stored(bytes: &[u8]) -> Result<StoredPkmBytes> {
         bytes
-            .try_into()
-            .map_err(|_| {
-                Error::buffer_size_with_source(
-                    "Pk8::OhpkmConvert::bytes_to_stored",
-                    gen8_swsh::PKM_DATA_SIZE,
-                    bytes.len(),
-                )
-            })
+            .as_array()
+            .ok_or(Error::buffer_size_with_source(
+                "Pk8::OhpkmConvert::bytes_to_stored",
+                gen8_swsh::PKM_DATA_SIZE,
+                bytes.len(),
+            ))
+            .copied()
+            .map(Box::new)
             .map(StoredPkmBytes::Pk8)
     }
 }
